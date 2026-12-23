@@ -1,105 +1,132 @@
-# pylint: disable=invalid-name
-# pylint: disable=too-many-locals
-# pylint: disable=too-many-instance-attributes
-# pylint: disable=consider-using-f-string
+"""
+Code shared by the readers of MCML and mcsub files.
+
+The files use centimeters.  Everything is converted to millimeters when it is read.
+"""
 
 import re
-import numpy as np
+
 import matplotlib.pyplot as plt
-from mpl_toolkits.axes_grid1 import make_axes_locatable
-from matplotlib.ticker import FuncFormatter
+import numpy as np
 from matplotlib import colors
-import matplotlib.cm as cm
+from matplotlib.ticker import FuncFormatter
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 
-__all__ = ['read_N_floats',
-           'skip_to_line_after',
-           'read_next_line',
-           'MCML'
-          ]
-
-def read_float(file):
-    buffer = ''
-    while True:
-        chunk = file.read(1)  # Read one character at a time
-        if not chunk:  # End of file
-            break
-        if chunk.isspace() and buffer:  # End of a number
-            break
-        if chunk.isdigit() or chunk in '.-+eE':  # Part of a float
-            buffer += chunk
-        elif buffer:  # Already started reading a number, then encountered a non-number
-            break
-    try:
-        return float(buffer)
-    except ValueError:
-        return None
-
-
-def read_N_floats(file, N):
-    arr = np.zeros(N)
-    for i in range(N):
-        arr[i] = read_float(file)
-    return arr
+__all__ = ["read_N_floats", "skip_to_line_after", "read_next_line", "MCML"]
 
 
 def read_next_line(fp):
-    length = 0
-    while length==0:
-        s = fp.readline()
-        s = s.split('#', 1)[0]      # Discard comments
-        s = re.sub(r'\s+', ' ', s)  # Compress whitespace to a single space
-        s = s.strip()               # Discard leading and trailing whitespace
-        length = len(s)
-    return s
+    """
+    Return the next line that is not blank or a comment.
+
+    Comments and extra whitespace are removed.
+
+    Args:
+        fp (file object): The file pointer of an open file.
+
+    Returns:
+        str: the contents of the line
+
+    Raises:
+        ValueError: if there are no more lines
+    """
+    for line in iter(fp.readline, ""):
+        line = " ".join(line.split("#", 1)[0].split())
+        if line:
+            return line
+    raise ValueError("unexpected end of file")
+
+
+def read_N_floats(file, N):
+    """
+    Read numbers that may be spread over many lines.
+
+    Any numbers left on the last line that is read are skipped.
+
+    Args:
+        file (file object): The file pointer of an open file.
+        N (int): how many numbers to read
+
+    Returns:
+        numpy.ndarray: array of N numbers
+
+    Raises:
+        ValueError: if there are too few numbers
+    """
+    values = []
+    while len(values) < N:
+        values.extend(float(x) for x in read_next_line(file).split())
+    return np.array(values[:N], dtype=float)
 
 
 def skip_to_line_after(fp, target, occurrence=1):
     """
-    Sets the file pointer to the line immediately after the one containing the target.
+    Move to the line immediately after the one containing the target.
 
-    This function reads through the file line by line, searching each line for a given target
-    string. Once the target string has been found a specified number of times (occurrence),
-    it advances the file pointer to the next line and returns True. If the end of the file
-    is reached without finding the target string the required number of times, it returns False.
-
-    Anything after '#' is considered a comment and ignored.
+    The search starts at the beginning of the file.  The target must be a whole word, so
+    ``Rd_r`` does not match ``Rd_ra``.  Anything after '#' is a comment and ignored.
 
     Args:
         fp (file object): The file pointer of an open file.
-        target (str): The string to search for within the file.
-        occurrence (int, optional): The number of target to find before stopping.
+        target (str): The word to search for within the file.
+        occurrence (int, optional): The number of lines with the target to find before stopping.
 
     Returns:
-        True if the target string is found the specified number of times. False otherwise
+        True if the target is found the specified number of times. False otherwise
     """
     fp.seek(0)
+    pattern = re.compile(r"(?<!\S)" + re.escape(target) + r"(?!\S)")
     count = 0
-
-    for line in fp:
-        line = line.split('#', 1)[0].strip()  # Discard comments and strip whitespace
-        if target in line:
+    for line in iter(fp.readline, ""):
+        if pattern.search(line.split("#", 1)[0]):
             count += 1
             if count == occurrence:
-                break
+                return True
+    return False
 
-    return count == occurrence
+
+def axial_centers(n, width):
+    """Return the depth of the center of all but the last of n bins, or of the only bin."""
+    return (np.arange(max(n - 1, 1)) + 0.5) * width
+
+
+def radial_centers(n, width):
+    """
+    Return the radius of the center of all but the last of n bins, or of the only bin.
+
+    The first bin is a disk with its center at 0.  The others are rings, and the center is
+    halfway between the inner and outer edges.
+    """
+    r = axial_centers(n, width)
+    r[0] = 0
+    return r
+
+
+def drop_last(x):
+    """Remove the last value along the last axis, unless it is the only one."""
+    return x[..., :-1] if x.shape[-1] > 1 else x
+
 
 class MCML:
     """
     A class to import output from the MCML program.
 
-    This is a super class for MCMLV1 and MCMLV2 .mco files.
+    This is a super class for MCMLV1, MCMLV2, and MCSub.
+
+    Light that is beyond the edge of the grid is recorded in the last bin, so its value is
+    not meaningful.  The last radial and last axial bins are therefore left out of `r`, `z`,
+    and all the arrays, unless there is only one bin.
 
     Attributes:
-        magic (str): Identifier for the file format .
+        magic (str): Identifier for the file format.
         photons (int): Number of photon packets used in the simulation.
-        dz (float): Thickness of the grid layers in the z-direction (axial).
-        dr (float): Radial resolution of the grid.
-        ndz (int): Number of divisions in the z-direction.
-        ndr (int): Number of divisions in the radial direction.
-        nda (int): Number of angular divisions; not explicitly used here.
+        dz (float): Thickness of the grid layers in the z-direction (mm).
+        dr (float): Radial resolution of the grid (mm).
+        ndz (int): Number of divisions in the z-direction in the file.
+        ndr (int): Number of divisions in the radial direction in the file.
+        nda (int): Number of angular divisions.
         num_layers (int): Number of layers in the tissue.
-        n_above (float): Refractive index environment above the tissue.
+        n_above (float): Refractive index of the environment above the tissue.
         n (numpy.ndarray): Refractive indices of the tissue layers.
         mu_a (numpy.ndarray): Absorption coefficients of the tissue layers (in mm⁻¹).
         mu_s (numpy.ndarray): Scattering coefficients of the tissue layers (in mm⁻¹).
@@ -109,22 +136,32 @@ class MCML:
         Rsp (float): Specular reflectance at the interface (dimensionless).
         Rd (float): Diffuse reflectance.
         Ru (float): Unscattered reflectance.
+        Rt (float): Total reflectance.
         Td (float): Diffuse transmittance.
         Tu (float): Unscattered transmittance.
-        absorbed (float): Total absorbed energy (Watts).
-        Az (numpy.ndarray): Axial absorbance as a function of depth.
-        Rdr (numpy.ndarray): Radial distribution of diffuse reflectance.
-        Rda (numpy.ndarray): Angular distribution of diffuse reflectance.
-        Ttr (numpy.ndarray): Radial distribution of transmitted energy.
-        Tta (numpy.ndarray): Angular distribution of transmitted energy.
-        Arz (numpy.ndarray): Absorption distribution as a function of radial and axial positions.
-        Rdra (numpy.ndarray): Diffuse reflectance as a function of radial and angular positions.
-        Ttra (numpy.ndarray): Transmitted reflectance as a function of radial and angular positions.
-        r (numpy.ndarray): Radial positions corresponding to the values in the radial profiles.
-        z (numpy.ndarray): Axial positions corresponding to the values in the axial profiles.
+        Tt (float): Total transmittance.
+        absorbed (float): Fraction of the light that is absorbed.
+        r (numpy.ndarray): Radius of the center of each radial bin (mm).  The first bin is a disk, so
+            its center is at 0.  The next bins are rings with centers at 1.5 dr, 2.5 dr, ...
+        z (numpy.ndarray): Depth of the center of each axial bin (mm).
+        Az (numpy.ndarray): Absorption as a function of depth (mm⁻¹).
+        Rdr (numpy.ndarray): Diffuse reflectance as a function of radius (mm⁻²).
+        Rda (numpy.ndarray): Diffuse reflectance as a function of angle (sr⁻¹).
+        Ttr (numpy.ndarray): Transmittance as a function of radius (mm⁻²).
+        Tta (numpy.ndarray): Transmittance as a function of angle (sr⁻¹).
+        Arz (numpy.ndarray): Absorption as a function of depth (rows) and radius (columns) (mm⁻³).
+        Rdra (numpy.ndarray): Diffuse reflectance by angle (rows) and radius (columns) (mm⁻² sr⁻¹).
+        Ttra (numpy.ndarray): Transmittance by angle (rows) and radius (columns) (mm⁻² sr⁻¹).
     """
+
+    magic = ""
+
     def __init__(self):
-        self.magic = ''
+        """Create an object with no data."""
+        self.clear()
+
+    def clear(self):
+        """Remove all data."""
         self.photons = 0
         self.ndz = 0
         self.ndr = 0
@@ -163,45 +200,162 @@ class MCML:
         self.Ttra = np.array([])
 
     def verify_magic(self, fp):
-        """
-        Verify that the file's initial bytes match the 'magic' attribute of the class.
-        """
+        """Verify that the file's initial bytes match the 'magic' attribute of the class."""
         fp.seek(0)
         chunk = fp.read(len(self.magic))
         fp.seek(0)
-        return chunk==self.magic
+        return chunk == self.magic
+
+    def init_from_file(self, fname):
+        """
+        Replace all data with the contents of a file.
+
+        Args:
+            fname (str or Path): name of the file
+
+        Raises:
+            OSError: if the file cannot be opened
+            ValueError: if the file has a different format or is incomplete
+        """
+        with open(fname, "r", encoding="utf-8") as file:
+            if not self.verify_magic(file):
+                raise ValueError(f"{fname} does not start with '{self.magic}', so {type(self).__name__} cannot read it")
+            self.clear()
+            try:
+                self.read(file)
+            except (ValueError, IndexError, KeyError) as error:
+                self.clear()
+                raise ValueError(f"{type(self).__name__} cannot read {fname}: {error}") from error
+
+    def read(self, file):
+        """Read an open file."""
+        raise NotImplementedError("use MCMLV1, MCMLV2, or MCSub to read a file")
+
+    def set_grid(self, ndz, ndr, dz_cm, dr_cm):
+        """
+        Set the size of the grid, and find the centers of the bins.
+
+        Args:
+            ndz (int): number of axial bins
+            ndr (int): number of radial bins
+            dz_cm (float): size of an axial bin in cm
+            dr_cm (float): size of a radial bin in cm
+        """
+        self.ndz = ndz
+        self.ndr = ndr
+        self.dz = dz_cm * 10
+        self.dr = dr_cm * 10
+        self.z = axial_centers(ndz, self.dz)
+        self.r = radial_centers(ndr, self.dr)
+
+    def read_z(self, file):
+        """Read values for each depth, and convert from cm⁻¹ to mm⁻¹."""
+        return drop_last(read_N_floats(file, self.ndz)) / 10
+
+    def read_r(self, file):
+        """Read values for each radius, and convert from cm⁻² to mm⁻²."""
+        return drop_last(read_N_floats(file, self.ndr)) / 100
+
+    def read_rz(self, file):
+        """Read values for each radius and depth, and convert from cm⁻³ to mm⁻³."""
+        values = drop_last(read_N_floats(file, self.ndr * self.ndz).reshape(self.ndr, self.ndz))
+        return drop_last(values.T) / 1000
+
+    def read_ra(self, file):
+        """Read values for each radius and angle, and convert from cm⁻² to mm⁻²."""
+        return drop_last(read_N_floats(file, self.ndr * self.nda).reshape(self.ndr, self.nda).T) / 100
+
+    def mu_a_at_depth(self):
+        """Return the absorption coefficient at each depth in `z`."""
+        layer = np.searchsorted(np.cumsum(self.d), self.z, side="right")
+        return self.mu_a[np.minimum(layer, len(self.mu_a) - 1)]
+
+    def absorption(self):
+        """Return all absorbed light for each depth (rows) and radius (columns) in mm⁻³."""
+        return self.Arz
+
+    def fluence(self):
+        """
+        Find the fluence rate for 1W of incident light.
+
+        MCML records absorbed light, which is the fluence rate times the absorption
+        coefficient.  The fluence rate in a layer without absorption is therefore
+        unknown, and is `nan`.
+
+        Returns:
+            numpy.ndarray: fluence rate in W/mm² for each depth (rows) and radius (columns)
+        """
+        absorption = self.absorption()
+        if len(absorption) == 0:
+            return np.array([])
+        mu_a = self.mu_a_at_depth().astype(float)
+        mu_a[mu_a == 0] = np.nan
+        return absorption / mu_a[:, np.newaxis]
 
     def __str__(self):
-        """
-        A string describing the contents of the class.
-        """
-        s = ''
-        s += 'photons       = %d\n'    % self.photons
-        s += '\n'
-        s += 'R_unscattered = %8.5f\n' % self.Ru
-        s += 'R_scattered   = %8.5f\n' % self.Rd
-        s += 'R_total       = %8.5f\n' % (self.Rd + self.Ru)
-        s += 'T_unscattered = %8.5f\n' % self.Tu
-        s += 'T_scattered   = %8.5f\n' % self.Td
-        s += 'T_total       = %8.5f\n' % (self.Td + self.Tu)
-        s += 'Absorbed      = %8.5f\n' % self.absorbed
-        s += 'Total         = %8.5f\n' % (self.Rd + self.Ru + self.Td + self.Tu + self.absorbed)
-        s += '\n'
-        s += 'r_bins = %4d, '   % self.ndr
-        s += 'dr = %.3f mm\n' % self.dr
-        s += 'z_bins = %4d, '   % self.ndz
-        s += 'dz = %.3f mm\n' % self.dz
+        """Describe the contents of the class."""
+        s = ""
+        s += "photons       = %d\n" % self.photons
+        s += "\n"
+        s += "R_unscattered = %8.5f\n" % self.Ru
+        s += "R_scattered   = %8.5f\n" % self.Rd
+        s += "R_total       = %8.5f\n" % (self.Rd + self.Ru)
+        s += "T_unscattered = %8.5f\n" % self.Tu
+        s += "T_scattered   = %8.5f\n" % self.Td
+        s += "T_total       = %8.5f\n" % (self.Td + self.Tu)
+        s += "Absorbed      = %8.5f\n" % self.absorbed
+        s += "Total         = %8.5f\n" % (self.Rd + self.Ru + self.Td + self.Tu + self.absorbed)
+        s += "\n"
+        s += "r_bins = %4d, " % self.ndr
+        s += "dr = %.3f mm\n" % self.dr
+        s += "z_bins = %4d, " % self.ndz
+        s += "dz = %.3f mm\n" % self.dz
         return s
 
     def add_plot_text(self, top=0.98):
         """
-        Placeholder to be overridden.
+        Describe the sample on a plot, if the class has a description.
+
+        Args:
+            top (float): height of the first line as a fraction of the height of the plot
         """
-        top = top / 2
+
+    def _sample_text(self):
+        """Describe the medium above and the layers."""
+        s = "\nabove:\n"
+        s += "    n=%5.3f\n" % self.n_above
+        for i in range(self.num_layers):
+            s += "layer %d:\n" % (i + 1)
+            s += "    n=%5.3f " % self.n[i]
+            s += "mu_a=%.2f mm⁻¹ " % self.mu_a[i]
+            s += "mu_s=%.2f mm⁻¹ " % self.mu_s[i]
+            s += "g=%.2f " % self.g[i]
+            s += "d=infinite\n" if np.isinf(self.d[i]) else "d=%.2f mm\n" % self.d[i]
+        return s
+
+    def _plot_layers(self, labels, top):
+        """Write the properties of each layer in the upper right corner of a plot."""
+        for i, label in enumerate(labels):
+            s = "%s: " % label
+            s += r"$\mu_a$=%.2f " % self.mu_a[i]
+            s += r"$\mu_s$=%.2f " % self.mu_s[i]
+            s += r"g=%.2f " % self.g[i]
+            s += r"d=%.2f" % self.d[i]
+            plt.text(0.98, top - 0.06 * i, s, ha="right", va="top", transform=plt.gca().transAxes, fontsize=8)
+
+    def _plot_radial(self, values, ylabel):
+        """Plot values on both sides of the center of the beam."""
+        plt.figure(figsize=(8, 4.5))
+        r = np.concatenate((-self.r[:0:-1], self.r))
+        plt.plot(r, np.concatenate((values[:0:-1], values)), "ob", markersize=2)
+        plt.xlabel("Radius (mm)")
+        plt.ylabel(ylabel)
+        plt.title("1W incident beam")
+        self.add_plot_text()
 
     def plot_reflectance(self):
         """
-        Plots the radial distribution of diffuse reflectance.
+        Plot the radial distribution of diffuse reflectance.
 
         This method generates a plot of the diffuse reflected excitance (W/mm²)
         as a function of the radius from the center of the incident light.
@@ -210,111 +364,92 @@ class MCML:
 
         After calling, follow with plt.show()
         """
-        if self.Rdr is None or len(self.Rdr) == 0:
-            print('No valid reflection array')
+        if len(self.Rdr) == 0:
+            print("No valid reflection array")
             return
-
-        plt.figure(figsize=(8, 4.5))
-        tmp = -self.r[1:]
-        r = np.concatenate((tmp[::-1], self.r))
-        tmp = self.Rdr[1:]
-        refl = np.concatenate((tmp[::-1], self.Rdr))
-        plt.plot(r, refl, 'ob', markersize=2)
-        plt.xlabel("Radius (mm)")
-        plt.ylabel("Reflected Excitance (W/mm²)")
-        plt.title('1W incident beam')
-        self.add_plot_text()
+        self._plot_radial(self.Rdr, "Reflected Excitance (W/mm²)")
 
     def plot_transmittance(self):
         """
-        Plots the radial distribution of total transmission.
+        Plot the radial distribution of transmission.
 
         This method generates a plot of the transmitted excitance (W/mm²)
         as a function of the radius from the center of the incident light.
-        The reflectance data (`Rdr`) and the corresponding
+        The transmittance data (`Ttr`) and the corresponding
         radial positions (`r`) are used to create the plot.
 
         After calling, follow with plt.show()
         """
-        if self.Ttr is None or len(self.Ttr) == 0:
-            print('No valid transmission array')
+        if len(self.Ttr) == 0:
+            print("No valid transmission array")
             return
-        plt.figure(figsize=(8, 4.5))
-        tmp = -self.r[1:]
-        r = np.concatenate((tmp[::-1], self.r))
-        tmp = self.Ttr[1:]
-        trans = np.concatenate((tmp[::-1], self.Ttr))
-        plt.plot(r, trans, 'ob', markersize=2)
-        plt.xlabel("Radius (mm)")
-        plt.ylabel("Transmitted Excitance (W/mm²)")
-        plt.title('1W incident beam')
-        self.add_plot_text()
+        self._plot_radial(self.Ttr, "Transmitted Excitance (W/mm²)")
 
     def plot_1D_z_fluence(self):
         """
-        Plots the radial distribution of total transmission.
+        Plot the fluence rate (W/mm²) at the center of the beam as a function of depth.
 
-        This method generates a plot of the fluence (W/mm²)
-        as a function of the depth.
+        After calling, follow with plt.show()
         """
-        if self.Arz is None or len(self.Arz) == 0:
-            print('No valid Arz array')
+        fluence = self.fluence()
+        if len(fluence) == 0:
+            print("No valid Arz array")
             return
-            
+
         plt.figure(figsize=(8, 4.5))
-        z = self.z[:]
-        fluence = self.Arz[0,:].flatten()
-        plt.plot(z, fluence, 'ob', markersize=2)
+        plt.plot(self.z, fluence[:, 0], "ob", markersize=2)
         plt.xlabel("Depth (mm)")
-        plt.ylabel("Fluence (W/mm²)")
-        plt.title('1W incident beam')
+        plt.ylabel("Fluence Rate (W/mm²)")
+        plt.title("1W incident beam")
         self.add_plot_text()
 
     def plot_fluence(self, min_val=1e-8):
-        def fmt(x, pos):  # used to label colorbar
-            return r'$10^{%g}$' % x
+        """
+        Plot the fluence rate (W/mm²) as a function of depth and radius.
 
-        if self.Arz is None or len(self.Arz) == 0:
-            print('No valid Arz absorption matrix')
+        After calling, follow with plt.show()
+
+        Args:
+            min_val (float): smaller values are black
+        """
+        fluence = self.fluence()
+        if len(fluence) == 0:
+            print("No valid Arz absorption matrix")
             return
 
-        rows, cols = self.Arz.shape
+        rows, cols = fluence.shape
         # handle 1D cases
-        if cols==1:
+        if cols == 1:
             self.plot_1D_z_fluence()
             return
 
-        if rows==1:
-            print('Fluence only has one row')
+        if rows == 1:
+            print("Fluence only has one row")
             return
 
-        r_reversed = -self.r[1:-1]
-        r = np.concatenate((r_reversed[::-1], self.r[:-1]))
-        extent = [-r[-1], r[-1], self.z[-1], 0]
+        # bins on both sides of the center
+        both = np.ma.masked_invalid(np.hstack((fluence[:, ::-1], fluence)))
+        log_fluence = np.ma.log10(np.ma.masked_less(both, min_val))
+        depth = rows * self.dz
+        extent = [-cols * self.dr, cols * self.dr, depth, 0]
 
-        F = self.Arz[:-1, :-1]
-        F_reversed = F[:, 1:]
-        F = np.hstack((F_reversed[:, ::-1], F))
-        logF = np.log10(F)
-        zmin = np.log10(min_val)
-        zmax = np.max(logF)
-        masked = np.ma.masked_less(logF, zmin)
+        cmap = plt.get_cmap("gist_ncar").with_extremes(bad="black")  # color for masked values
 
-        cmap = plt.get_cmap('gist_ncar')
-        cmap.set_bad(color='black')  # Set the color for masked values
-
-        _, ax = plt.subplots(figsize=(8, 4.5))  # Create a figure and an axes
-        im = ax.imshow(masked, extent=extent, aspect='auto', cmap=cmap, \
-                       interpolation='none', norm=colors.Normalize(vmin=zmin, vmax=zmax))
-        plt.title('Fluence Rate [W/mm²]')
-        plt.xlabel('r (mm)')
-        plt.ylabel('z (mm)')
-        plt.ylim(self.z.max(), -0.1 * self.z.max())
+        _, ax = plt.subplots(figsize=(8, 4.5))
+        im = ax.imshow(
+            log_fluence,
+            extent=extent,
+            aspect="auto",
+            cmap=cmap,
+            interpolation="none",
+            norm=colors.Normalize(vmin=np.log10(min_val), vmax=log_fluence.max()),
+        )
+        plt.title("Fluence Rate [W/mm²]")
+        plt.xlabel("r (mm)")
+        plt.ylabel("z (mm)")
+        plt.ylim(depth, -0.1 * depth)
         self.add_plot_text(0.9)
 
         divider = make_axes_locatable(ax)
         cax = divider.append_axes("right", size="3%", pad=0.05)
-        cbar = plt.colorbar(im, cax=cax)  # Create a colorbar in the specified axes
-        cbar.formatter = FuncFormatter(fmt)
-        cbar.update_ticks()
-        plt.show()
+        plt.colorbar(im, cax=cax, format=FuncFormatter(lambda x, _: r"$10^{%g}$" % x))

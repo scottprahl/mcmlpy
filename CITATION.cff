@@ -1,11 +1,21 @@
+cff-version: 1.2.0
+type: software
+message: If you use this software, please cite it as below.
+title: 'mcmlpy: Read and plot output files from the MCML and mcsub Monte Carlo programs'
+version: 0.5.0
+date-released: '2026-12-22'
+repository-code: https://github.com/scottprahl/mcmlpy
+license: MIT
 authors:
 - family-names: Prahl
   given-names: Scott
   orcid: https://orcid.org/0000-0003-1468-6851
-cff-version: 1.2.0
-date-released: '2023-09-22'
-doi: 10.5281/zenodo.8370822
-message: If you use this software, please cite it as below.
-title: 'mcmlpy: a python class to interact with MCML and MCsub output'
-url: https://zenodo.org/badge/latestdoi/116033943
-version: 0.5.0
+  email: scott.prahl@oit.edu
+abstract: mcmlpy reads the output files of the MCML and mcsub Monte Carlo programs for light
+  transport in layered media, converts everything to millimeters, and plots reflectance,
+  transmittance, and fluence rate.
+keywords:
+- MCML
+- Monte Carlo
+- light transport
+- tissue optics

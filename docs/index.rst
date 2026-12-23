@@ -5,9 +5,7 @@
    :hidden:
 
    mcml.ipynb
-
    mcsub.ipynb
-   
    lost-light.ipynb
 
 .. toctree::

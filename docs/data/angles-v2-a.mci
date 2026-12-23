@@ -1,0 +1,20 @@
+mcmli2.0
+air 1.0 0 0 0
+skin 1.4 1 50 0.8
+fat 1.44 0.2 30 0.7
+end
+angles-v2-a.mco A
+air
+skin 0.1
+fat 0.3
+air
+end
+pencil
+0
+0.02 0.02 0.1
+20 30 2 6
+A_z Rd_r Rd_a Td_r Td_a
+100000 0:10
+1e-4
+1
+end
