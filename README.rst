@@ -2,8 +2,8 @@
    :target: https://github.com/scottprahl/mcmlpy/actions/workflows/test.yaml
    :alt: Testing
 
-.. |coverage-badge| image:: https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/scottprahl/mcmlpy/badges/coverage.json
-   :target: https://github.com/scottprahl/mcmlpy/actions/workflows/test.yaml
+.. |coverage-badge| image:: https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/scottprahl/mcmlpy/main/.github/coverage.json
+   :target: https://github.com/scottprahl/mcmlpy/blob/main/.github/coverage.json
    :alt: Coverage
 
 .. |pypi-badge| image:: https://img.shields.io/pypi/v/mcmlpy?color=4c1
